@@ -329,8 +329,8 @@
 
     .board-header-bar {
       display: none;
-      grid-template-columns: 88px 1fr 68px 74px 106px;
-      gap: 12px;
+      grid-template-columns: 8fr 14fr 4fr 6fr 10fr; /* same widths as the 42 board columns */
+      gap: 0;
       padding: 0 4px 12px 4px;
       border-bottom: 2px solid var(--chassis-border);
       margin-bottom: 16px;
@@ -587,7 +587,16 @@
     }
 
     /* Responsive scaling */
+    .board-grid.wide { overflow-x: auto; padding: 2px; }
+    .board-grid.wide .board-row { gap: 2px; }
+    .board-grid.wide .flap-unit { width: 21px; height: 34px; border-radius: 3px; flex: none; }
+    .board-grid.wide .flap-half-inner { height: 34px; font-size: 21px; line-height: 34px; }
+    .board-grid.wide .flap-bot .flap-half-inner { top: -17px; }
+
     @media (max-width: 1100px) {
+      .board-grid.wide .flap-unit { width: 15px; height: 26px; }
+      .board-grid.wide .flap-half-inner { height: 26px; font-size: 15px; line-height: 26px; }
+      .board-grid.wide .flap-bot .flap-half-inner { top: -13px; }
       .flap-unit {
         width: 34px;
         height: 50px;
@@ -894,7 +903,7 @@
        MECHANICAL SOLARI SPLIT-FLAP SYSTEM
        ========================================================================== */
 
-    const CHAR_SET = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.:-/'\"!?#$*&";
+    const CHAR_SET = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,:-/'\"!?#$*&";
     const DIGIT_SET = "0123456789";
 
     const FLIGHT_SCHEDULES = [
@@ -1068,9 +1077,13 @@
       }
 
       setCharDirect(char) {
-        const c = String(char).toUpperCase();
+        this.targetChar = String(char).toUpperCase();
+        this.showChar(this.targetChar);
+      }
+
+      // Show a character without changing the target: mid-flip steps must keep going
+      showChar(c) {
         this.currentChar = c;
-        this.targetChar = c;
         this.topStatic.firstElementChild.innerText = c;
         this.botStatic.firstElementChild.innerText = c;
         this.topFalling.firstElementChild.innerText = c;
@@ -1078,7 +1091,8 @@
       }
 
       flipTo(targetChar, speedMs = 150) {
-        const target = String(targetChar).toUpperCase();
+        let target = String(targetChar).toUpperCase();
+        if (!this.charSet.includes(target)) target = this.charSet[0]; // not on this flap: it would spin forever
         if (this.currentChar === target && !this.isFlipping) return;
         this.targetChar = target;
         if (!this.isFlipping) {
@@ -1111,8 +1125,7 @@
           this.botRising.style.transform = 'rotateX(0deg)';
 
           setTimeout(() => {
-            this.currentChar = nextChar;
-            this.setCharDirect(nextChar);
+            this.showChar(nextChar);
 
             this.topFalling.style.transition = 'none';
             this.botRising.style.transition = 'none';
@@ -1161,6 +1174,7 @@
 
       initDOM() {
         this.boardGridEl.innerHTML = '';
+        this.boardGridEl.classList.toggle('wide', this.cols > 22);
         this.grid = [];
 
         for (let r = 0; r < this.rows; r++) {
@@ -1348,22 +1362,12 @@
         // Header mini indicator
         this.liveTimeMiniEl.innerText = `${hStr}:${mStr}:${sStr} ${this.timeFormat === '12' ? ampm : ''}`;
 
-        // Giant clock: crisp 1-step second/minute flip
+        // Giant clock: flipTo ignores digits that are already right, so set all six every second.
+        // That also puts the time back after a shuffle or a paused background tab.
         if (this.mode === 'giant') {
-          // Flip seconds with 1-step 150ms animation
-          this.giantDigits.s2.flipTo(sStr[1], 150);
-          if (s % 10 === 0) {
-            this.giantDigits.s1.flipTo(sStr[0], 150);
-          }
-          if (s === 0) {
-            this.giantDigits.m2.flipTo(mStr[1], 160);
-            if (m % 10 === 0) {
-              this.giantDigits.m1.flipTo(mStr[0], 160);
-            }
-            if (m === 0) {
-              this.giantDigits.h2.flipTo(hStr[1], 160);
-              this.giantDigits.h1.flipTo(hStr[0], 160);
-            }
+          if (Date.now() > (this.shuffleUntil || 0)) {
+            const digits = { h1: hStr[0], h2: hStr[1], m1: mStr[0], m2: mStr[1], s1: sStr[0], s2: sStr[1] };
+            for (const slot in digits) this.giantDigits[slot].flipTo(digits[slot], 160);
           }
 
           document.getElementById('giant-ampm').innerText = this.timeFormat === '12' ? ampm : '24H';
@@ -1381,9 +1385,18 @@
         }
       }
 
+      // Departures need 42 columns (flight, destination, gate, time, remarks); the other boards use 22
+      setCols(cols) {
+        if (cols === this.cols) return;
+        this.cols = cols;
+        this.initDOM();
+      }
+
       setMode(newMode) {
         this.mode = newMode;
+        this.generation = (this.generation || 0) + 1;
         clearInterval(this.autoInterval);
+        this.setCols(newMode === 'flights' ? 42 : 22);
 
         if (newMode === 'giant') {
           this.giantClockView.classList.remove('hidden');
@@ -1509,13 +1522,15 @@
 
       setRowText(r, text, delayMs = 0) {
         const padded = text.padEnd(this.cols, ' ').substring(0, this.cols);
+        const generation = this.generation; // rows still queued from the previous tab must not land on this one
         setTimeout(() => {
+          if (generation !== this.generation) return;
           for (let c = 0; c < this.cols; c++) {
             const unit = this.grid[r][c];
             const targetChar = padded[c] || ' ';
             const stagger = c * 18;
             setTimeout(() => {
-              unit.flipTo(targetChar, this.speedMs);
+              if (generation === this.generation) unit.flipTo(targetChar, this.speedMs);
             }, stagger);
           }
         }, delayMs);
@@ -1523,6 +1538,7 @@
 
       cascadeShuffle() {
         if (this.mode === 'giant') {
+          this.shuffleUntil = Date.now() + 1500;
           const slots = ['h1', 'h2', 'm1', 'm2', 's1', 's2'];
           slots.forEach((s, idx) => {
             const randDigit = String(Math.floor(Math.random() * 10));
